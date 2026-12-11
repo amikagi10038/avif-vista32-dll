@@ -1,0 +1,135 @@
+name: Build avif_vista32.dll (Windows Vista 32-bit)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "avif_vista32.c"
+      - ".github/workflows/build-dll.yml"
+
+jobs:
+  build-avif-vista32:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+        msystem: MINGW32
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (MINGW32 / i686)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            git
+            mingw-w64-i686-gcc
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
+            mingw-w64-i686-nasm
+            mingw-w64-i686-pkg-config
+
+      - name: Fetch libaom and libavif sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/deps"
+          cd "$RUNNER_TEMP/deps"
+          git clone --depth 1 --branch v3.11.0 https://aomedia.googlesource.com/aom
+          git clone --depth 1 --branch v1.2.1 https://github.com/AOMediaCodec/libavif.git
+
+      - name: Build static libaom (Vista x86, single-thread)
+        run: |
+          cd "$RUNNER_TEMP/deps"
+          cmake -S aom -B aom-build -G Ninja \
+            -DCMAKE_C_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc" \
+            -DCMAKE_CXX_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc -static-libstdc++" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DCONFIG_MULTITHREAD=0 \
+            -DCONFIG_WEBM_IO=0 \
+            -DCONFIG_AV1_ENCODER=0 \
+            -DENABLE_DOCS=0 \
+            -DENABLE_TESTS=0 \
+            -DENABLE_TOOLS=0 \
+            -DENABLE_EXAMPLES=0 \
+            -DENABLE_WERROR=0
+          ninja -C aom-build aom
+
+      - name: Build static libavif (libaom decoder only, no dav1d)
+        run: |
+          cd "$RUNNER_TEMP/deps"
+          AOM_INC="$(cygpath -m "$RUNNER_TEMP/deps/aom")"
+          AOM_BUILD="$(cygpath -m "$RUNNER_TEMP/deps/aom-build")"
+          AOM_LIB="$(cygpath -m "$RUNNER_TEMP/deps/aom-build/libaom.a")"
+
+          cmake -S libavif -B avif-build -G Ninja \
+            -DCMAKE_C_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc" \
+            -DCMAKE_CXX_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc -static-libstdc++" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DAVIF_CODEC_AOM=SYSTEM \
+            -DAVIF_CODEC_AOM_DECODE=ON \
+            -DAVIF_CODEC_AOM_ENCODE=OFF \
+            -DAVIF_CODEC_DAV1D=OFF \
+            -DAVIF_CODEC_LIBGAV1=OFF \
+            -DAVIF_CODEC_RAV1E=OFF \
+            -DAVIF_CODEC_SVT=OFF \
+            -DAVIF_LIBYUV=OFF \
+            -DAVIF_BUILD_APPS=OFF \
+            -DAVIF_BUILD_EXAMPLES=OFF \
+            -DAVIF_BUILD_TESTS=OFF \
+            -DAVIF_ENABLE_WERROR=0 \
+            -DAOM_INCLUDE_DIR="${AOM_INC}" \
+            -DAOM_LIBRARY="${AOM_LIB}"
+          ninja -C avif-build avif
+
+      - name: Compile avif_vista32.dll
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          gcc -O2 -march=pentium4 -mtune=generic \
+            -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 \
+            -Wall -Wextra \
+            -I"$RUNNER_TEMP/deps/libavif/include" \
+            -I"$RUNNER_TEMP/deps/avif-build" \
+            -I"$RUNNER_TEMP/deps/aom" \
+            -I"$RUNNER_TEMP/deps/aom-build" \
+            -shared avif_vista32.c \
+            -o "$RUNNER_TEMP/out/avif_vista32.dll" \
+            "$RUNNER_TEMP/deps/avif-build/libavif.a" \
+            "$RUNNER_TEMP/deps/aom-build/libaom.a" \
+            -static -static-libgcc \
+            -Wl,--kill-at -Wl,-Bstatic -lpthread -Wl,-Bdynamic
+
+      - name: Verify imports and Vista compatibility
+        run: |
+          DLL_PATH="$RUNNER_TEMP/out/avif_vista32.dll"
+          echo "=== DLL Export Table ==="
+          objdump -p "$DLL_PATH" | grep -A 30 "\[Ordinal/Name Pointer\] Table" || true
+          nm -D --defined-only "$DLL_PATH" | grep -E "DecodeAvifToPARGB|FreeImageBuffer" || true
+
+          echo "=== DLL Import Table ==="
+          objdump -p "$DLL_PATH" | grep -E "DLL Name:|GetThreadGroupAffinity|SetThreadGroupAffinity|GetNumaProcessorNodeEx|libgcc|libwinpthread|libstdc\+\+" || true
+
+          if objdump -p "$DLL_PATH" | grep -qE "GetThreadGroupAffinity|SetThreadGroupAffinity|libgcc|libwinpthread|libstdc\+\+"; then
+            echo "ERROR: Forbidden Vista-incompatible or external MinGW runtime dependency detected!"
+            exit 1
+          fi
+
+          if ! objdump -p "$DLL_PATH" | grep -q "DecodeAvifToPARGB"; then
+            echo "ERROR: DecodeAvifToPARGB export not found!"
+            exit 1
+          fi
+
+          if ! objdump -p "$DLL_PATH" | grep -q "FreeImageBuffer"; then
+            echo "ERROR: FreeImageBuffer export not found!"
+            exit 1
+          fi
+
+          echo "Verification passed: avif_vista32.dll is Vista 32-bit compatible and statically linked."
+
+      - name: Upload avif_vista32.dll artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: avif_vista32-win32
+          path: ${{ runner.temp }}/out/avif_vista32.dll
+          if-no-files-found: error
