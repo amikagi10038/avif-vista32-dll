@@ -84,6 +84,7 @@ jobs:
 
       - name: Compile avif_vista32.dll
         run: |
+          cd "$GITHUB_WORKSPACE"
           mkdir -p "$RUNNER_TEMP/out"
           gcc -O2 -march=pentium4 -mtune=generic \
             -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 \
