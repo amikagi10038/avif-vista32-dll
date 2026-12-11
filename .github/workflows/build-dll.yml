@@ -28,7 +28,6 @@ jobs:
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
             mingw-w64-i686-ninja
-            mingw-w64-i686-nasm
             mingw-w64-i686-pkg-config
 
       - name: Fetch libaom and libavif sources
@@ -42,6 +41,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/deps"
           cmake -S aom -B aom-build -G Ninja \
+            -DAOM_TARGET_CPU=generic \
             -DCMAKE_C_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc" \
             -DCMAKE_CXX_FLAGS="-O2 -march=pentium4 -mtune=generic -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 -static -static-libgcc -static-libstdc++" \
             -DBUILD_SHARED_LIBS=OFF \
