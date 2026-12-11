@@ -86,6 +86,13 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           mkdir -p "$RUNNER_TEMP/out"
+          echo "=== Searching static libraries ==="
+          find "$RUNNER_TEMP/deps" -name "*.a"
+          AVIF_LIB="$(find "$RUNNER_TEMP/deps/avif-build" -name "*avif*.a" | head -n 1)"
+          AOM_LIB="$(find "$RUNNER_TEMP/deps/aom-build" -name "*aom*.a" | head -n 1)"
+          echo "AVIF_LIB=$AVIF_LIB"
+          echo "AOM_LIB=$AOM_LIB"
+
           gcc -O2 -march=pentium4 -mtune=generic \
             -D_WIN32_WINNT=0x0600 -DWINVER=0x0600 \
             -Wall -Wextra \
@@ -95,8 +102,8 @@ jobs:
             -I"$RUNNER_TEMP/deps/aom-build" \
             -shared avif_vista32.c \
             -o "$RUNNER_TEMP/out/avif_vista32.dll" \
-            "$RUNNER_TEMP/deps/avif-build/libavif.a" \
-            "$RUNNER_TEMP/deps/aom-build/libaom.a" \
+            "$AVIF_LIB" \
+            "$AOM_LIB" \
             -static -static-libgcc \
             -Wl,--kill-at -Wl,-Bstatic -lpthread -Wl,-Bdynamic
 
