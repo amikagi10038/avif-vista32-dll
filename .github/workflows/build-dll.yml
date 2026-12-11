@@ -13,7 +13,6 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
-        msystem: MINGW32
 
     steps:
       - name: Checkout repository
